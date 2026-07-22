@@ -1,0 +1,23 @@
+{
+  "project_id": "036ceb74-3eb2-43bc-989c-24750d86bc52",
+  "project_title": "cyber-xianren",
+  "project_description": "实践",
+  "resources": [
+    {
+      "id": "c1819895-7eb2-483a-aec4-24606995a2fa",
+      "resource_type": "github_repo",
+      "resource_ref": {
+        "url": "https://github.com/IAMSBLOL/cyber-xianren.git"
+      }
+    },
+    {
+      "id": "9400cb59-dfef-4554-9d19-df76539bf971",
+      "resource_type": "local_directory",
+      "resource_ref": {
+        "label": "cyber-xianren",
+        "daemon_id": "019f2754-ef77-7f33-9fcc-b16e5912dc54",
+        "local_path": "D:\\code2026\\cyber-xianren"
+      }
+    }
+  ]
+}

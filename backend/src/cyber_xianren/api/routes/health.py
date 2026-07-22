@@ -11,7 +11,7 @@ class HealthResponse(BaseModel):
 
     model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
-    status: Literal["ok"] = "ok"
+    status: Literal["ok"] = "OK"
 
 
 router = APIRouter(prefix="/health", tags=["system"])
@@ -20,4 +20,4 @@ router = APIRouter(prefix="/health", tags=["system"])
 @router.get("", summary="Check service readiness")
 def get_health() -> HealthResponse:
     """Report that the API process is ready to serve requests."""
-    return HealthResponse()
+    return HealthResponse(status="ok")
