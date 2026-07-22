@@ -1,13 +1,19 @@
-"""Runnable module entry point for Cyber Xianren."""
+"""Runnable module entry point for the Cyber Xianren API."""
 
-from typing import Final
+import uvicorn
 
-STARTUP_MESSAGE: Final = "Cyber Xianren is ready."
+from cyber_xianren.core.config import get_settings
 
 
 def main() -> None:
-    """Run the application."""
-    print(STARTUP_MESSAGE)
+    """Run the FastAPI development server."""
+    settings = get_settings()
+    uvicorn.run(
+        "cyber_xianren.main:app",
+        host=settings.host,
+        port=settings.port,
+        reload=settings.debug,
+    )
 
 
 if __name__ == "__main__":

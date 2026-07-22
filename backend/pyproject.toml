@@ -1,7 +1,7 @@
 [project]
 name = "cyber-xianren"
 version = "0.1.0"
-description = "A runnable Cyber Xianren application"
+description = "Cyber Xianren FastAPI service"
 authors = [
     { name = "monia.chen", email = "monia.chen@imile.me" }
 ]
@@ -9,10 +9,13 @@ requires-python = ">=3.11"
 dependencies = [
     "aiosqlite==0.22.1",
     "alembic==1.18.5",
+    "fastapi>=0.139.2",
     "langgraph==1.2.9",
     "langgraph-checkpoint-sqlite==3.1.0",
+    "pydantic-settings>=2.14.2",
     "sqlalchemy==2.0.51",
     "typing-extensions==4.16.0",
+    "uvicorn[standard]>=0.51.0",
 ]
 
 [build-system]
@@ -22,6 +25,7 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "basedpyright>=1.21",
+    "httpx2>=2.7.0",
     "pytest>=8",
     "pytest-cov>=5",
     "ruff>=0.8",
@@ -63,7 +67,6 @@ unfixable = []
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*.py" = ["S101", "ARG", "PLR2004", "SLF001", "D", "S603"]
-"src/cyber_xianren/__main__.py" = ["T201"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
