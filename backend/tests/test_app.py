@@ -1,17 +1,17 @@
-from __future__ import annotations
+from http import HTTPStatus
 
-import subprocess
-import sys
+from fastapi.testclient import TestClient
+
+from cyber_xianren.main import create_app
 
 
-def test_module_prints_startup_message() -> None:
-    # Given: the application package is installed in the uv environment.
-    command = [sys.executable, "-m", "cyber_xianren"]
+def test_health_endpoint_reports_service_readiness() -> None:
+    # Given: the FastAPI application is created from the public factory.
+    client = TestClient(create_app())
 
-    # When: the module entry point is executed through Python.
-    result = subprocess.run(command, check=False, capture_output=True, text=True)
+    # When: a caller checks the versioned health endpoint.
+    response = client.get("/api/v1/health")
 
-    # Then: it exits successfully and prints the expected observable message.
-    assert result.returncode == 0
-    assert result.stdout == "Cyber Xianren is ready.\n"
-    assert result.stderr == ""
+    # Then: the service reports a stable readiness contract.
+    assert response.status_code == HTTPStatus.OK
+    assert response.json() == {"status": "ok"}
