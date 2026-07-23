@@ -2,6 +2,10 @@
 
 前后端分离的全栈仓库。当前后端是基于 Python 3.11、FastAPI 和 `uv` 管理的 API 应用，前端目录暂时仅作占位。
 
+```
+uv run uvicorn cyber_xianren.main:app --reload
+```
+
 ## 项目结构
 
 ```text
