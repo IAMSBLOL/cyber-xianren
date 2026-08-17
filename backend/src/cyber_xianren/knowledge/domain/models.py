@@ -1,21 +1,56 @@
-# ruff: noqa: D100, D101, D105
+"""Immutable framework-independent knowledge-domain records."""
+
+# ruff: noqa: D101, D105
 
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Final, TypeAlias
+from types import MappingProxyType
+from typing import Final, TypeAlias, TypeVar
 
 from typing_extensions import override
 
 JsonValue: TypeAlias = (
-    str | int | float | bool | None | list["JsonValue"] | dict[str, "JsonValue"]
+    str
+    | int
+    | float
+    | bool
+    | None
+    | list["JsonValue"]
+    | tuple["JsonValue", ...]
+    | dict[str, "JsonValue"]
+    | Mapping[str, "JsonValue"]
 )
+_Key = TypeVar("_Key")
+_Value = TypeVar("_Value")
 _TOP_K_FIELD: Final = "top_k"
 _GRAPH_HOPS_FIELD: Final = "graph_hops"
 _MIN_TOP_K: Final = 1
 _MIN_GRAPH_HOPS: Final = 0
 _MAX_GRAPH_HOPS: Final = 3
+
+
+def _freeze_mapping(mapping: Mapping[_Key, _Value]) -> Mapping[_Key, _Value]:
+    return MappingProxyType(dict(mapping))
+
+
+def _freeze_json_mapping(
+    mapping: Mapping[str, JsonValue],
+) -> Mapping[str, JsonValue]:
+    return _freeze_mapping({key: _freeze_json(value) for key, value in mapping.items()})
+
+
+def _freeze_json(value: JsonValue) -> JsonValue:
+    match value:
+        case Mapping() as mapping:
+            return _freeze_json_mapping(mapping)
+        case list() as values:
+            return tuple(_freeze_json(item) for item in values)
+        case tuple() as values:
+            return tuple(_freeze_json(item) for item in values)
+        case scalar:
+            return scalar
 
 
 class SourceStatus(StrEnum):
@@ -105,6 +140,10 @@ class NodeRecord:
     text_hash: str
     metadata: Mapping[str, JsonValue]
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "locator", _freeze_json_mapping(self.locator))
+        object.__setattr__(self, "metadata", _freeze_json_mapping(self.metadata))
+
 
 @dataclass(frozen=True, slots=True)
 class EntityRecord:
@@ -112,6 +151,9 @@ class EntityRecord:
     canonical_name: str
     entity_type: str
     properties: Mapping[str, JsonValue]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "properties", _freeze_json_mapping(self.properties))
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,6 +201,10 @@ class DocumentSegment:
     locator: Mapping[str, JsonValue]
     metadata: Mapping[str, JsonValue]
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "locator", _freeze_json_mapping(self.locator))
+        object.__setattr__(self, "metadata", _freeze_json_mapping(self.metadata))
+
 
 @dataclass(frozen=True, slots=True)
 class CanonicalDocument:
@@ -170,11 +216,17 @@ class CanonicalDocument:
     segments: tuple[DocumentSegment, ...]
     metadata: Mapping[str, JsonValue]
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "metadata", _freeze_json_mapping(self.metadata))
+
 
 @dataclass(frozen=True, slots=True)
 class MetadataFilter:
     key: str
     value: JsonValue
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "value", _freeze_json(self.value))
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,6 +263,10 @@ class RetrievalCandidate:
     matched_entities: tuple[str, ...] = ()
     matched_relations: tuple[str, ...] = ()
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "locator", _freeze_json_mapping(self.locator))
+        object.__setattr__(self, "scores", _freeze_mapping(self.scores))
+
 
 @dataclass(frozen=True, slots=True)
 class Citation:
@@ -220,12 +276,23 @@ class Citation:
     source_path: Path
     locator: Mapping[str, JsonValue]
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "locator", _freeze_json_mapping(self.locator))
+
 
 @dataclass(frozen=True, slots=True)
 class QueryResult:
     candidates: tuple[RetrievalCandidate, ...]
     citations: tuple[Citation, ...]
     explanation: Mapping[str, JsonValue] | None = None
+
+    def __post_init__(self) -> None:
+        if self.explanation is not None:
+            object.__setattr__(
+                self,
+                "explanation",
+                _freeze_json_mapping(self.explanation),
+            )
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,4 +1,4 @@
-# ruff: noqa: D100, D103, PLR0913
+"""Stable SHA-256 identities for knowledge-domain records."""
 
 import hashlib
 import json
@@ -20,7 +20,7 @@ def _digest(parts: Mapping[str, JsonValue]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def build_pipeline_fingerprint(
+def build_pipeline_fingerprint(  # noqa: PLR0913
     *,
     pipeline_version: str,
     parser: str,
@@ -33,6 +33,7 @@ def build_pipeline_fingerprint(
     llm_api_base: str,
     extractor: str,
 ) -> str:
+    """Hash every pipeline input that can affect produced knowledge records."""
     return _digest(
         {
             "chunk_overlap": chunk_overlap,
@@ -54,6 +55,7 @@ def build_revision_id(
     content_hash: str,
     pipeline_fingerprint: str,
 ) -> str:
+    """Hash the source content and pipeline identity into a revision identity."""
     return _digest(
         {
             "content_hash": content_hash,
@@ -69,6 +71,7 @@ def build_node_id(
     text_hash: str,
     locator_key: str,
 ) -> str:
+    """Hash revision-local node coordinates into a stable node identity."""
     return _digest(
         {
             "locator_key": locator_key,

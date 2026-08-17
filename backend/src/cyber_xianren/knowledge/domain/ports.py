@@ -1,4 +1,6 @@
-# ruff: noqa: D100, D101, D102, PLR0913
+"""Ports that isolate domain workflows from retrieval and storage adapters."""
+
+# ruff: noqa: D101, D102
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -40,7 +42,7 @@ class PropertyGraphPort(Protocol):
 
     def delete_revision(self, ref_doc_id: str) -> None: ...
 
-    def retrieve(
+    def retrieve(  # noqa: PLR0913
         self,
         query: str,
         node_ids: frozenset[str],

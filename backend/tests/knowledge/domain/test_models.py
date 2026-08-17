@@ -2,6 +2,7 @@
 
 from dataclasses import FrozenInstanceError
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 
@@ -10,6 +11,9 @@ from cyber_xianren.knowledge.domain.models import (
     Citation,
     DocumentSegment,
     InvalidQuerySpecError,
+    JsonValue,
+    MetadataFilter,
+    NodeRecord,
     QueryResult,
     QuerySpec,
     RetrievalCandidate,
@@ -42,6 +46,56 @@ def test_domain_models_are_frozen_value_objects() -> None:
     # Then: every record keeps its constructed state.
     assert snapshot.content_hash == "content-sha"
     assert segment.text == "hello"
+
+
+def test_json_bearing_records_deeply_freeze_caller_owned_values() -> None:
+    # Given: nested JSON and score mappings owned by the caller.
+    locator_items: list[JsonValue] = ["page-1"]
+    metadata_items: list[JsonValue] = ["draft"]
+    filter_items: list[JsonValue] = ["restricted"]
+    explanation_items: list[JsonValue] = ["match"]
+    locator: dict[str, JsonValue] = {"pages": locator_items}
+    metadata: dict[str, JsonValue] = {"labels": metadata_items}
+    filter_value: dict[str, JsonValue] = {"access": filter_items}
+    explanation: dict[str, JsonValue] = {"reasons": explanation_items}
+    scores = {RetrievalMode.VECTOR: 0.9}
+    node = NodeRecord(
+        node_id="node-1",
+        revision_id="revision-1",
+        ordinal=0,
+        locator=locator,
+        text_hash="text-sha",
+        metadata=metadata,
+    )
+    segment = DocumentSegment(text="text", locator=locator, metadata=metadata)
+    metadata_filter = MetadataFilter(key="access", value=filter_value)
+    candidate = RetrievalCandidate(
+        node_id="node-1",
+        source_id="source-1",
+        revision_id="revision-1",
+        text="text",
+        locator=locator,
+        scores=scores,
+    )
+    result = QueryResult(candidates=(candidate,), citations=(), explanation=explanation)
+
+    # When: the caller mutates every original mapping and nested list.
+    locator_items.append("page-2")
+    metadata_items.append("published")
+    filter_items.append("public")
+    explanation_items.append("reranked")
+    scores[RetrievalMode.KEYWORD] = 0.1
+
+    # Then: records retain deep immutable snapshots and expose read-only mappings.
+    assert node.locator == {"pages": ("page-1",)}
+    assert node.metadata == {"labels": ("draft",)}
+    assert segment.locator == {"pages": ("page-1",)}
+    assert segment.metadata == {"labels": ("draft",)}
+    assert metadata_filter.value == {"access": ("restricted",)}
+    assert result.explanation == {"reasons": ("match",)}
+    assert candidate.scores == {RetrievalMode.VECTOR: 0.9}
+    assert type(segment.locator) is type(MappingProxyType({"key": "value"}))
+    assert type(candidate.scores) is type(MappingProxyType({"key": "value"}))
 
 
 def test_query_spec_defaults_enable_all_modes() -> None:
