@@ -1,15 +1,20 @@
 """Transactional SQLAlchemy implementation of the catalog repository port."""
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
-from typing_extensions import override
 
+from cyber_xianren.knowledge.catalog.errors import (
+    CatalogProjectionLineageError,
+    CatalogSourceNotFoundError,
+    GenerationConflictError,
+    IngestionRunNotFoundError,
+    SourcePathConflictError,
+)
 from cyber_xianren.knowledge.catalog.models import (
     IndexGenerationModel,
     IngestionRunModel,
@@ -34,46 +39,35 @@ from cyber_xianren.knowledge.domain.models import (
     to_json_compatible,
 )
 
-
-@dataclass(frozen=True, slots=True)
-class SourcePathConflictError(ValueError):
-    """A canonical source path is already registered."""
-
-    canonical_path: Path
-
-    @override
-    def __str__(self) -> str:
-        return f"knowledge source already registered: {self.canonical_path}"
-
-
-@dataclass(frozen=True, slots=True)
-class CatalogSourceNotFoundError(LookupError):
-    """A source identity does not exist in the catalog."""
-
-    source_id: str
-
-    @override
-    def __str__(self) -> str:
-        return f"knowledge source not found: {self.source_id}"
-
-
-@dataclass(frozen=True, slots=True)
-class IngestionRunNotFoundError(LookupError):
-    """An ingestion run identity does not exist in the catalog."""
-
-    run_id: str
-
-    @override
-    def __str__(self) -> str:
-        return f"ingestion run not found: {self.run_id}"
+__all__ = [
+    "CatalogProjectionLineageError",
+    "CatalogRepository",
+    "CatalogSourceNotFoundError",
+    "GenerationConflictError",
+    "IngestionRunNotFoundError",
+    "SourcePathConflictError",
+]
 
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def _canonical_path(path: Path) -> Path:
-    return path.resolve()
+def _validate_lineage(
+    revision_id: str,
+    nodes: Sequence[NodeRecord],
+    relations: Sequence[RelationRecord],
+) -> None:
+    node_ids = {node.node_id for node in nodes}
+    for node in nodes:
+        if node.revision_id != revision_id:
+            raise CatalogProjectionLineageError(node.node_id, revision_id)
+    for relation in relations:
+        if (
+            relation.revision_id != revision_id
+            or relation.source_node_id not in node_ids
+        ):
+            raise CatalogProjectionLineageError(relation.relation_id, revision_id)
 
 
 class CatalogRepository:
@@ -102,7 +96,7 @@ class CatalogRepository:
 
     def get_source_by_path(self, canonical_path: Path) -> StoredSource | None:
         """Return the source stored for a normalized canonical path."""
-        normalized = _canonical_path(canonical_path)
+        normalized = canonical_path.resolve()
         with self._sessions() as session:
             model = session.scalar(
                 select(KnowledgeSourceModel).where(
@@ -123,14 +117,16 @@ class CatalogRepository:
 
     def register_source(self, snapshot: SourceSnapshot) -> StoredSource:
         """Persist a new source identity or raise a typed path conflict."""
-        normalized = _canonical_path(snapshot.canonical_path)
+        normalized = snapshot.canonical_path.resolve()
         with self._sessions.begin() as session:
-            existing = session.scalar(
-                select(KnowledgeSourceModel).where(
-                    KnowledgeSourceModel.canonical_path == normalized.as_posix()
+            if (
+                session.scalar(
+                    select(KnowledgeSourceModel).where(
+                        KnowledgeSourceModel.canonical_path == normalized.as_posix()
+                    )
                 )
-            )
-            if existing is not None:
+                is not None
+            ):
                 raise SourcePathConflictError(normalized)
             model = KnowledgeSourceModel(
                 source_id=str(uuid4()),
@@ -142,10 +138,8 @@ class CatalogRepository:
                 size_bytes=snapshot.size_bytes,
                 mtime_ns=snapshot.mtime_ns,
                 content_hash=snapshot.content_hash,
-                current_revision_id=None,
             )
             session.add(model)
-            session.flush()
             return self._stored_source(session, model)
 
     def begin_run(self, change_count: int) -> IngestionRun:
@@ -155,12 +149,8 @@ class CatalogRepository:
                 run_id=str(uuid4()),
                 status="running",
                 changed_count=change_count,
-                failed_count=0,
-                error_json=None,
-                finished_at=None,
             )
             session.add(model)
-            session.flush()
             return IngestionRun(
                 run_id=model.run_id,
                 status=model.status,
@@ -171,8 +161,7 @@ class CatalogRepository:
     def stage_revision(self, revision: RevisionRecord) -> None:
         """Persist a revision without changing active catalog pointers."""
         with self._sessions.begin() as session:
-            existing = session.get(KnowledgeRevisionModel, revision.revision_id)
-            if existing is None:
+            if session.get(KnowledgeRevisionModel, revision.revision_id) is None:
                 session.add(KnowledgeRevisionModel.from_record(revision))
 
     def activate_revision(
@@ -185,11 +174,24 @@ class CatalogRepository:
         generation: GenerationRecord,
     ) -> None:
         """Atomically activate revision projections and an index generation."""
+        _validate_lineage(revision.revision_id, nodes, relations)
         activated_at = _utc_now()
         with self._sessions.begin() as session:
             source = session.get(KnowledgeSourceModel, revision.source_id)
             if source is None:
                 raise CatalogSourceNotFoundError(revision.source_id)
+            stored_generation = session.get(
+                IndexGenerationModel, generation.generation_id
+            )
+            if stored_generation is not None and (
+                stored_generation.directory != generation.directory.as_posix()
+                or stored_generation.manifest_hash != generation.manifest_hash
+                or stored_generation.run_id != generation.run_id
+            ):
+                raise GenerationConflictError(generation.generation_id)
+            run = session.get(IngestionRunModel, generation.run_id)
+            if run is None:
+                raise IngestionRunNotFoundError(generation.run_id)
             target = session.get(KnowledgeRevisionModel, revision.revision_id)
             if target is None:
                 target = KnowledgeRevisionModel.from_record(revision)
@@ -214,14 +216,18 @@ class CatalogRepository:
                     KnowledgeNodeModel.revision_id == revision.revision_id
                 )
             )
-            for node in nodes:
-                session.add(KnowledgeNodeModel.from_record(node))
+            session.add_all(KnowledgeNodeModel.from_record(node) for node in nodes)
             for entity in entities:
                 _ = session.merge(KnowledgeEntityModel.from_record(entity))
-            for relation in relations:
-                session.add(KnowledgeRelationModel.from_record(relation))
+            session.add_all(
+                KnowledgeRelationModel.from_record(relation) for relation in relations
+            )
             _ = session.execute(update(IndexGenerationModel).values(active=False))
-            session.add(IndexGenerationModel.from_record(generation, activated_at))
+            if stored_generation is None:
+                session.add(IndexGenerationModel.from_record(generation, activated_at))
+            else:
+                stored_generation.active = True
+                stored_generation.activated_at = activated_at
             target.status = RevisionStatus.ACTIVE.value
             target.node_count = len(nodes)
             target.triplet_count = len(relations)
@@ -230,9 +236,6 @@ class CatalogRepository:
             source.content_hash = revision.content_hash
             source.status = SourceStatus.ACTIVE.value
             source.updated_at = activated_at
-            run = session.get(IngestionRunModel, generation.run_id)
-            if run is None:
-                raise IngestionRunNotFoundError(generation.run_id)
             run.status = "completed"
             run.finished_at = activated_at
             session.flush()

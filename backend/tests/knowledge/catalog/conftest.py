@@ -1,25 +1,15 @@
-# ruff: noqa: INP001
-
 from collections.abc import Iterator
-from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy.engine import Engine
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import sessionmaker
 
 from cyber_xianren.knowledge.catalog.database import create_catalog_engine
 from cyber_xianren.knowledge.catalog.repository import CatalogRepository
 
-
-@dataclass(frozen=True, slots=True)
-class CatalogFixture:
-    database_path: Path
-    engine: Engine
-    sessions: sessionmaker[Session]
-    repository: CatalogRepository
+from .repository_support import CatalogFixture
 
 
 @pytest.fixture

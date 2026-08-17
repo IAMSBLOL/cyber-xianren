@@ -50,6 +50,10 @@ def _run_migrations(connection: Connection) -> None:
 
 def run_migrations_online() -> None:
     """Run migrations through a short-lived SQLAlchemy engine."""
+    injected_connection = config.attributes.get("connection")
+    if injected_connection is not None:
+        _run_migrations(injected_connection)
+        return
     _create_sqlite_parent()
     connectable = engine_from_config(
         config.get_section(config.config_ini_section, {}),

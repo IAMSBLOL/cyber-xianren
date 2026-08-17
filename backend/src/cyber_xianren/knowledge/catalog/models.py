@@ -1,7 +1,8 @@
 """Typed mutable ORM models for the SQLite knowledge catalog."""
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Self
+from typing import Self, final
 
 from sqlalchemy import (
     JSON,
@@ -13,7 +14,10 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
 )
+from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.types import TypeDecorator
+from typing_extensions import override
 
 from cyber_xianren.knowledge.domain.models import (
     EntityRecord,
@@ -28,6 +32,49 @@ from cyber_xianren.knowledge.domain.models import (
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+@dataclass(frozen=True, slots=True)
+class NaiveCatalogDateTimeError(ValueError):
+    """A catalog datetime crossed persistence without timezone information."""
+
+    value: datetime
+
+    @override
+    def __str__(self) -> str:
+        return f"catalog datetime must be timezone-aware: {self.value!r}"
+
+
+@final
+class UtcDateTime(TypeDecorator[datetime]):
+    """Normalize storage to UTC and expose only timezone-aware UTC values."""
+
+    impl = DateTime
+    cache_ok = True
+
+    @override
+    def process_bind_param(
+        self, value: datetime | None, dialect: Dialect
+    ) -> datetime | None:
+        """Normalize an aware value to naive UTC for SQLite storage."""
+        _ = dialect
+        if value is None:
+            return None
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise NaiveCatalogDateTimeError(value)
+        return value.astimezone(UTC).replace(tzinfo=None)
+
+    @override
+    def process_result_value(
+        self, value: datetime | None, dialect: Dialect
+    ) -> datetime | None:
+        """Attach or normalize UTC when loading a stored value."""
+        _ = dialect
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
 
 
 class CatalogBase(DeclarativeBase):
@@ -52,10 +99,10 @@ class KnowledgeSourceModel(CatalogBase):
         ForeignKey("knowledge_revision.revision_id"), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utc_now, nullable=False
+        UtcDateTime(), default=_utc_now, nullable=False
     )
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utc_now, onupdate=_utc_now, nullable=False
+        UtcDateTime(), default=_utc_now, onupdate=_utc_now, nullable=False
     )
 
 
@@ -86,11 +133,9 @@ class KnowledgeRevisionModel(CatalogBase):
     triplet_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     error_json: Mapped[JsonCompatibleValue | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utc_now, nullable=False
+        UtcDateTime(), default=_utc_now, nullable=False
     )
-    activated_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    activated_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
 
     @classmethod
     def from_record(cls, revision: RevisionRecord) -> Self:
@@ -206,11 +251,9 @@ class IngestionRunModel(CatalogBase):
     failed_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     error_json: Mapped[JsonCompatibleValue | None] = mapped_column(JSON, nullable=True)
     started_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utc_now, nullable=False
+        UtcDateTime(), default=_utc_now, nullable=False
     )
-    finished_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
 
 
 class IndexGenerationModel(CatalogBase):
@@ -226,11 +269,9 @@ class IndexGenerationModel(CatalogBase):
     )
     active: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utc_now, nullable=False
+        UtcDateTime(), default=_utc_now, nullable=False
     )
-    activated_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    activated_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
 
     @classmethod
     def from_record(cls, generation: GenerationRecord, activated_at: datetime) -> Self:

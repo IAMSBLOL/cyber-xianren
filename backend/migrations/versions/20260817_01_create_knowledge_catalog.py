@@ -123,6 +123,7 @@ def downgrade() -> None:
     op.drop_table("knowledge_relation")
     op.drop_table("knowledge_node")
     op.drop_table("knowledge_entity")
-    op.drop_table("knowledge_source")
+    op.execute("UPDATE knowledge_source SET current_revision_id = NULL")
     op.drop_table("knowledge_revision")
+    op.drop_table("knowledge_source")
     op.drop_table("ingestion_run")
