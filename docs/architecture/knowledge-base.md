@@ -1,8 +1,8 @@
 # 知识库后端基础架构
 
-> 状态：Draft v1
+> 状态：Approved v1
 >
-> 更新时间：2026-08-12
+> 更新时间：2026-08-17
 >
 > 适用范围：本地单用户、单机运行的知识库后端。本文只定义基础架构和可替换的实现接缝，不实现具体功能。
 
@@ -47,6 +47,7 @@
 | 图谱索引 | `PropertyGraphIndex` + `SimplePropertyGraphStore` | 实体、关系、属性和图检索，保持可替换 |
 | 图谱抽取 | `ImplicitPathExtractor` + `SimpleLLMPathExtractor` | 先抽取显式来源关系，再抽取 LLM 关系 |
 | 元数据抽取 | 内置 extractor + 自定义 `BaseExtractor` | 标题、摘要、关键词、问句、实体和领域字段 |
+| 模型 provider | OpenAI-compatible relay | LLM 与 embedding 分别配置中转地址、密钥和模型名 |
 | 本地事实库 | SQLite | source、revision、node lineage、任务和索引 manifest |
 
 ### 2.2 ORM 为什么选 SQLAlchemy 2.x
@@ -176,6 +177,8 @@ reader 通过扩展名和 MIME 类型注册：
 
 所有 vector node 和 graph triplet 都必须携带 `source_id`、`revision_id`、`node_id` 和 locator，查询结果才能返回可解释引用。
 
+`pipeline_fingerprint` 必须包含 embedding/LLM 的 API base、模型名、embedding dimensions 和抽取器/提示词版本；API key 不得进入 fingerprint、SQLite、manifest 或日志。
+
 ### 4.5 Vector Index Adapter
 
 职责：隐藏 LlamaIndex `VectorStoreIndex` 和具体 vector store。
@@ -301,7 +304,7 @@ scanner 为每个 source 计算 SHA-256。比较内容指纹和处理配置指�
 - `unchanged`：内容和所有 pipeline fingerprints 都相同，跳过。
 - `added`：首次发现，创建 revision。
 - `changed`：内容变化，创建新 revision 并替换旧 revision。
-- `reprocess`：内容不变但 parser/chunker/extractor/embedding 配置变化，创建新 revision。
+- `reprocess`：内容不变但 parser/chunker/extractor、embedding/LLM 模型、API base 或 embedding dimensions 变化，创建新 revision。仅轮换 API key 不触发重建。
 - `deleted`：磁盘已不存在，停用 source 并删除其索引数据。
 - `failed`：本轮失败，保留上一次 active revision。
 
@@ -372,8 +375,9 @@ backend/
 - `knowledge_data_dir`
 - `knowledge_source_dirs`
 - `llamaindex_pipeline_version`
-- `embedding_provider`、`embedding_model`
-- `llm_provider`、`llm_model`
+- `embedding_api_base`、`embedding_api_key`、`embedding_model`
+- `llm_api_base`、`llm_api_key`、`llm_model`
+- `openai_timeout_seconds`、`openai_max_retries`
 - `chunk_size`、`chunk_overlap`
 - `graph_max_paths_per_chunk`
 - `retrieval_top_k`、`graph_hops`
@@ -382,7 +386,7 @@ backend/
 
 - 核心：`llama-index-core`、`sqlalchemy`、`alembic`
 - 文件读取：`llama-index-readers-file` 及 PDF/DOCX 所需的具体解析依赖
-- provider：按实际模型增加 embedding/LLM integration，不把 OpenAI 等 provider 写死在核心模块
+- provider：使用 `llama-index-embeddings-openai` 和 `llama-index-llms-openai`；通过构造参数传入中转站地址、密钥和模型名，不修改 LlamaIndex 全局 `Settings`
 - 可选检索：BM25、reranker 和其他 vector/graph store integration 作为独立 extras
 
 ## 10. 错误处理与可观测性
@@ -410,7 +414,8 @@ backend/
 
 以下事项不阻塞本文架构，但会影响依赖和质量：
 
-- 本地 embedding/LLM provider：Ollama、兼容 OpenAI API 的本地服务，还是云端 provider。
+- 中转站是否同时兼容 OpenAI chat/completions 与 embeddings 接口；若两类接口由不同站点提供，分别配置 API base 和 key。
+- 中转站支持的模型名、embedding dimensions、自定义 header、超时和限流策略；默认只假设标准 OpenAI-compatible 请求格式。
 - PDF/DOCX 的复杂版面是否需要 LlamaParse；如果不需要，第一阶段优先使用本地 reader。
 - 图谱实体 schema：先开放式抽取，还是第一版就限定领域实体类型和关系类型。
 - 联合查询的默认权重和是否启用 reranker；这些应通过配置和评估集迭代，不写死在 API 路由中。
