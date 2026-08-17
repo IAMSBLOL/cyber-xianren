@@ -11,16 +11,16 @@ from typing import Final, TypeAlias, TypeVar
 
 from typing_extensions import override
 
+JsonScalar: TypeAlias = str | int | float | bool | None
 JsonValue: TypeAlias = (
-    str
-    | int
-    | float
-    | bool
-    | None
+    JsonScalar
     | list["JsonValue"]
     | tuple["JsonValue", ...]
     | dict[str, "JsonValue"]
     | Mapping[str, "JsonValue"]
+)
+JsonCompatibleValue: TypeAlias = (
+    JsonScalar | list["JsonCompatibleValue"] | dict[str, "JsonCompatibleValue"]
 )
 _Key = TypeVar("_Key")
 _Value = TypeVar("_Value")
@@ -35,9 +35,7 @@ def _freeze_mapping(mapping: Mapping[_Key, _Value]) -> Mapping[_Key, _Value]:
     return MappingProxyType(dict(mapping))
 
 
-def _freeze_json_mapping(
-    mapping: Mapping[str, JsonValue],
-) -> Mapping[str, JsonValue]:
+def _freeze_json_mapping(mapping: Mapping[str, JsonValue]) -> Mapping[str, JsonValue]:
     return _freeze_mapping({key: _freeze_json(value) for key, value in mapping.items()})
 
 
@@ -45,10 +43,19 @@ def _freeze_json(value: JsonValue) -> JsonValue:
     match value:
         case Mapping() as mapping:
             return _freeze_json_mapping(mapping)
-        case list() as values:
+        case (list() | tuple()) as values:
             return tuple(_freeze_json(item) for item in values)
-        case tuple() as values:
-            return tuple(_freeze_json(item) for item in values)
+        case scalar:
+            return scalar
+
+
+def to_json_compatible(value: JsonValue) -> JsonCompatibleValue:
+    """Copy frozen JSON values into standard-library JSON-compatible containers."""
+    match value:
+        case Mapping() as mapping:
+            return {key: to_json_compatible(item) for key, item in mapping.items()}
+        case (list() | tuple()) as values:
+            return [to_json_compatible(item) for item in values]
         case scalar:
             return scalar
 
@@ -289,9 +296,7 @@ class QueryResult:
     def __post_init__(self) -> None:
         if self.explanation is not None:
             object.__setattr__(
-                self,
-                "explanation",
-                _freeze_json_mapping(self.explanation),
+                self, "explanation", _freeze_json_mapping(self.explanation)
             )
 
 

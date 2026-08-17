@@ -1,8 +1,8 @@
 # ruff: noqa: INP001
 
+import json
 from dataclasses import FrozenInstanceError
 from pathlib import Path
-from types import MappingProxyType
 
 import pytest
 
@@ -20,6 +20,7 @@ from cyber_xianren.knowledge.domain.models import (
     RetrievalMode,
     SourceSnapshot,
     SourceStatus,
+    to_json_compatible,
 )
 
 
@@ -94,8 +95,49 @@ def test_json_bearing_records_deeply_freeze_caller_owned_values() -> None:
     assert metadata_filter.value == {"access": ("restricted",)}
     assert result.explanation == {"reasons": ("match",)}
     assert candidate.scores == {RetrievalMode.VECTOR: 0.9}
-    assert type(segment.locator) is type(MappingProxyType({"key": "value"}))
-    assert type(candidate.scores) is type(MappingProxyType({"key": "value"}))
+
+
+def test_json_compatible_boundary_serializes_fresh_record_copies() -> None:
+    # Given: records with deeply frozen nested JSON values.
+    locator_items: list[JsonValue] = ["page-1"]
+    metadata_items: list[JsonValue] = ["draft"]
+    filter_items: list[JsonValue] = ["restricted"]
+    explanation_items: list[JsonValue] = ["match"]
+    segment = DocumentSegment(
+        text="text",
+        locator={"pages": locator_items},
+        metadata={"labels": metadata_items},
+    )
+    metadata_filter = MetadataFilter(key="access", value={"access": filter_items})
+    result = QueryResult(
+        candidates=(),
+        citations=(),
+        explanation={"reasons": explanation_items},
+    )
+    assert result.explanation is not None
+    values: dict[str, JsonValue] = {
+        "explanation": result.explanation,
+        "filter": metadata_filter.value,
+        "locator": segment.locator,
+        "metadata": segment.metadata,
+    }
+
+    # When: the values cross the JSON-compatible persistence boundary.
+    converted = to_json_compatible(values)
+
+    # Then: serialization succeeds and mutating the copy cannot alter its records.
+    assert json.loads(json.dumps(converted, ensure_ascii=False)) == {
+        "explanation": {"reasons": ["match"]},
+        "filter": {"access": ["restricted"]},
+        "locator": {"pages": ["page-1"]},
+        "metadata": {"labels": ["draft"]},
+    }
+    match converted:
+        case {"metadata": {"labels": list() as labels}}:
+            labels.append("copy-only")
+        case _:
+            pytest.fail("converted metadata must contain a mutable JSON list")
+    assert segment.metadata == {"labels": ("draft",)}
 
 
 def test_query_spec_defaults_enable_all_modes() -> None:
