@@ -11,7 +11,7 @@ class HealthResponse(BaseModel):
 
     model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
-    status: Literal["ok"] = "OK"
+    status: Literal["ok"] = "ok"
 
 
 router = APIRouter(prefix="/health", tags=["system"])
