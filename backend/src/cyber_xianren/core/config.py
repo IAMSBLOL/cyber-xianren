@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     model_config: ClassVar[SettingsConfigDict] = SettingsConfigDict(
         env_file=".env",
         env_prefix=ENV_PREFIX,
+        env_ignore_empty=True,
         extra="ignore",
         frozen=True,
     )

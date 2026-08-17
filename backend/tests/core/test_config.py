@@ -1,11 +1,18 @@
 # ruff: noqa: INP001
 
+from collections.abc import Callable
 from pathlib import Path
+from typing import Final
 
 import pytest
-from pydantic import SecretStr, ValidationError
+from pydantic import ValidationError
 
 from cyber_xianren.core.config import Settings
+
+_SETTINGS_FACTORIES: Final[tuple[Callable[[str], Settings], ...]] = (
+    lambda value: Settings(_env_file=None, knowledge_embedding_api_key=value),
+    lambda value: Settings(_env_file=None, knowledge_llm_api_key=value),
+)
 
 
 def test_knowledge_settings_have_safe_local_defaults() -> None:
@@ -46,29 +53,53 @@ def test_knowledge_settings_use_configured_env_file_by_default(
     assert settings.knowledge_chunk_size == 128
 
 
-def test_knowledge_settings_reject_overlap_equal_to_chunk_size() -> None:
+def test_knowledge_settings_load_complete_example() -> None:
+    # Given: the complete checked-in environment example.
+    env_file = Path(__file__).resolve().parents[2] / ".env.example"
+
+    # When: settings load the example file.
+    settings = Settings(_env_file=env_file)
+
+    # Then: empty optional values remain absent after parsing.
+    assert settings.knowledge_embedding_model is None
+    assert settings.knowledge_llm_model is None
+    assert settings.knowledge_embedding_api_key is None
+    assert settings.knowledge_llm_api_key is None
+    assert settings.knowledge_embedding_dimensions is None
+
+
+@pytest.mark.parametrize(("chunk_size", "chunk_overlap"), [(64, 64), (64, 65)])
+def test_knowledge_settings_reject_overlap_at_or_above_chunk_size(
+    chunk_size: int,
+    chunk_overlap: int,
+) -> None:
     # Given: a chunk overlap with no unique content remaining.
-    # When: settings are created with overlap equal to chunk size.
+    # When: settings are created with overlap at or above chunk size.
     with pytest.raises(ValidationError):
         _ = Settings(
             _env_file=None,
-            knowledge_chunk_size=64,
-            knowledge_chunk_overlap=64,
+            knowledge_chunk_size=chunk_size,
+            knowledge_chunk_overlap=chunk_overlap,
         )
 
     # Then: the invalid chunking configuration is rejected.
 
 
-def test_knowledge_settings_redact_embedding_api_key() -> None:
-    # Given: an embedding API key supplied through configuration.
-    # When: settings are created.
-    settings = Settings(
-        _env_file=None,
-        knowledge_embedding_api_key="redaction-test-value",
-    )
+@pytest.mark.parametrize(
+    "settings_factory",
+    _SETTINGS_FACTORIES,
+    ids=["embedding", "llm"],
+)
+def test_knowledge_settings_redact_api_keys(
+    settings_factory: Callable[[str], Settings],
+) -> None:
+    # Given: an API key supplied through configuration.
+    sentinel = "fake-test-api-key"
 
-    # Then: the key is typed and rendered without exposing its value.
-    embedding_api_key = settings.knowledge_embedding_api_key
-    assert isinstance(embedding_api_key, SecretStr)
-    assert str(embedding_api_key) == "**********"
-    assert embedding_api_key.get_secret_value() == "redaction-test-value"
+    # When: settings are created.
+    settings = settings_factory(sentinel)
+
+    # Then: renderable configuration representations do not expose it.
+    assert sentinel not in str(settings)
+    assert sentinel not in repr(settings)
+    assert sentinel not in settings.model_dump_json()
