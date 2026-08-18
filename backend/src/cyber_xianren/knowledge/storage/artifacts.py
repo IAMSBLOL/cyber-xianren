@@ -3,9 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, Self
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    ValidationError,
+    model_validator,
+)
 from typing_extensions import override
 
 if TYPE_CHECKING:
@@ -32,14 +39,35 @@ class ArtifactCountValidationError(ValueError):
         return f"invalid persisted index artifact at {self.safe_path}: {self.reason}"
 
 
+class _IncompleteDocstoreError(ValueError):
+    @override
+    def __str__(self) -> str:
+        return "nonempty docstore is missing a required collection"
+
+
 class _DocstoreFile(BaseModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
-    nodes: dict[str, JsonValue] = Field(alias="docstore/data")
-    metadata: dict[str, JsonValue] = Field(alias="docstore/metadata")
+    nodes: dict[str, JsonValue] = Field(default_factory=dict, alias="docstore/data")
+    metadata: dict[str, JsonValue] = Field(
+        default_factory=dict, alias="docstore/metadata"
+    )
     ref_doc_info: dict[str, JsonValue] | None = Field(
         default=None, alias="docstore/ref_doc_info"
     )
+
+    @model_validator(mode="after")
+    def _validate_collections(self) -> Self:
+        if (
+            self.model_fields_set
+            and {
+                "nodes",
+                "metadata",
+            }
+            - self.model_fields_set
+        ):
+            raise _IncompleteDocstoreError
+        return self
 
 
 class _PropertyGraphFile(BaseModel):

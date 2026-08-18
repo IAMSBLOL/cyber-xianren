@@ -1,6 +1,8 @@
 from pathlib import Path
 
 import pytest
+from llama_index.core.graph_stores.simple_labelled import SimplePropertyGraphStore
+from llama_index.core.storage.docstore import SimpleDocumentStore
 from pydantic import ValidationError
 
 from cyber_xianren.knowledge.storage.generations import (
@@ -111,6 +113,24 @@ def test_triplet_count_mismatch_never_replaces_current_generation(
     assert mismatched_staging.is_dir()
 
 
+def test_library_empty_docstore_activates_zero_count_generation(tmp_path: Path) -> None:
+    # Given: actual empty LlamaIndex docstore and property-graph persistence artifacts.
+    store = LocalGenerationStore(tmp_path)
+    staged = store.create_staging("empty-run")
+    _write_index_files(staged, node_count=0, triplet_count=0)
+    SimpleDocumentStore().persist(str(staged / "docstore.json"))
+    SimplePropertyGraphStore().persist(str(staged / "property_graph_store.json"))
+    manifest = _manifest("generation-empty", ManifestChanges(node_count=0))
+    assert (staged / "docstore.json").read_text(encoding="utf-8") == "{}"
+
+    # When: the zero-count generation activates through the normal lifecycle.
+    activated = store.activate(staged, manifest)
+
+    # Then: activation and recovery accept the valid library-generated empty docstore.
+    assert activated == tmp_path / "indexes" / manifest.generation_id
+    assert store.recover() == activated
+
+
 def test_manifest_hash_is_canonical_and_caller_mutation_isolated() -> None:
     # Given: equivalent source mappings in differing insertion order.
     first_input = {"source-b": "revision-b", "source-a": "revision-a"}
@@ -214,19 +234,17 @@ def test_corrupted_current_generation_is_detected_and_recovery_retains_staging(
     incomplete = store.create_staging("diagnostic-run")
 
     # When: the current pointer or its target becomes corrupt.
-    match corruption:
-        case "pointer":
-            _ = (tmp_path / "CURRENT").write_text("../escape\n", encoding="utf-8")
-        case "missing-manifest":
-            _ = (activated / "manifest.json").unlink()
-        case "malformed-manifest":
-            _ = (activated / "manifest.json").write_text("{", encoding="utf-8")
-        case "malformed-docstore":
-            _ = (activated / "docstore.json").write_text("{", encoding="utf-8")
-        case "missing-file":
-            _ = (activated / REQUIRED_FILES[0]).unlink()
-        case unreachable:
-            pytest.fail(f"unexpected corruption case: {unreachable}")
+    target, replacement = {
+        "pointer": (tmp_path / "CURRENT", "../escape\n"),
+        "missing-manifest": (activated / "manifest.json", None),
+        "malformed-manifest": (activated / "manifest.json", "{"),
+        "malformed-docstore": (activated / "docstore.json", "{"),
+        "missing-file": (activated / REQUIRED_FILES[0], None),
+    }[corruption]
+    if replacement is None:
+        target.unlink()
+    else:
+        _ = target.write_text(replacement, encoding="utf-8")
 
     # Then: read and recovery report typed corruption without deleting evidence.
     with pytest.raises(InvalidGenerationError):
