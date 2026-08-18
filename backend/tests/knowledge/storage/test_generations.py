@@ -1,6 +1,3 @@
-from collections.abc import Mapping
-from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -16,44 +13,17 @@ from cyber_xianren.knowledge.storage.manifest import (
     UnsafePathComponentError,
 )
 
-REQUIRED_FILES = (
-    "docstore.json",
-    "index_store.json",
-    "graph_store.json",
-    "default__vector_store.json",
-    "property_graph_store.json",
+from .generation_support import (
+    CREATED_AT,
+    REQUIRED_FILES,
+    ManifestChanges,
 )
-CREATED_AT = datetime(2026, 8, 18, 12, 0, tzinfo=UTC)
-
-
-@dataclass(frozen=True, slots=True)
-class ManifestChanges:
-    run_id: str = "run-1"
-    pipeline_fingerprint: str = "pipeline-a"
-    source_revision_ids: Mapping[str, str] | None = None
-    node_count: int = 1
-    triplet_count: int = 0
-
-
-def _manifest(
-    generation_id: str, changes: ManifestChanges | None = None
-) -> GenerationManifest:
-    manifest_changes = changes or ManifestChanges()
-    return GenerationManifest(
-        generation_id=generation_id,
-        run_id=manifest_changes.run_id,
-        created_at=CREATED_AT,
-        pipeline_fingerprint=manifest_changes.pipeline_fingerprint,
-        source_revision_ids=manifest_changes.source_revision_ids
-        or {"source-a": "revision-a"},
-        node_count=manifest_changes.node_count,
-        triplet_count=manifest_changes.triplet_count,
-    )
-
-
-def _write_index_files(staged: Path, names: tuple[str, ...] = REQUIRED_FILES) -> None:
-    for name in names:
-        _ = (staged / name).write_text("{}", encoding="utf-8")
+from .generation_support import (
+    make_manifest as _manifest,
+)
+from .generation_support import (
+    write_index_files as _write_index_files,
+)
 
 
 def test_activate_switches_current_pointer_only_after_validation(
@@ -98,6 +68,47 @@ def test_invalid_staging_never_replaces_current_generation(tmp_path: Path) -> No
     assert store.current_generation() == activated
     assert incomplete.is_dir()
     assert activated.is_dir()
+
+
+def test_node_count_mismatch_never_replaces_current_generation(tmp_path: Path) -> None:
+    # Given: an active generation and staged LlamaIndex JSON with one persisted node.
+    store = LocalGenerationStore(tmp_path)
+    active_staging = store.create_staging("run-1")
+    _write_index_files(active_staging)
+    activated = store.activate(active_staging, _manifest("generation-1"))
+    mismatched_staging = store.create_staging("run-2")
+    _write_index_files(mismatched_staging, node_count=1)
+
+    # When: activation claims two nodes for the one-node docstore artifact.
+    with pytest.raises(InvalidGenerationError):
+        _ = store.activate(
+            mismatched_staging,
+            _manifest("generation-2", ManifestChanges(node_count=2)),
+        )
+
+    # Then: CURRENT remains on the valid generation and staging stays available.
+    assert store.current_generation() == activated
+    assert mismatched_staging.is_dir()
+
+
+def test_triplet_count_mismatch_never_replaces_current_generation(
+    tmp_path: Path,
+) -> None:
+    # Given: an active generation and staged LlamaIndex JSON with one graph triplet.
+    store = LocalGenerationStore(tmp_path)
+    active_staging = store.create_staging("run-1")
+    _write_index_files(active_staging)
+    activated = store.activate(active_staging, _manifest("generation-1"))
+    mismatched_staging = store.create_staging("run-2")
+    _write_index_files(mismatched_staging, triplet_count=1)
+
+    # When: activation claims zero triplets for the one-triplet graph artifact.
+    with pytest.raises(InvalidGenerationError):
+        _ = store.activate(mismatched_staging, _manifest("generation-2"))
+
+    # Then: CURRENT remains on the valid generation and staging stays available.
+    assert store.current_generation() == activated
+    assert mismatched_staging.is_dir()
 
 
 def test_manifest_hash_is_canonical_and_caller_mutation_isolated() -> None:
@@ -183,7 +194,14 @@ def test_unsafe_run_id_is_rejected_before_staging_exists(tmp_path: Path) -> None
 
 
 @pytest.mark.parametrize(
-    "corruption", ["pointer", "missing-manifest", "malformed-manifest", "missing-file"]
+    "corruption",
+    [
+        "pointer",
+        "missing-manifest",
+        "malformed-manifest",
+        "malformed-docstore",
+        "missing-file",
+    ],
 )
 def test_corrupted_current_generation_is_detected_and_recovery_retains_staging(
     tmp_path: Path, corruption: str
@@ -203,6 +221,8 @@ def test_corrupted_current_generation_is_detected_and_recovery_retains_staging(
             _ = (activated / "manifest.json").unlink()
         case "malformed-manifest":
             _ = (activated / "manifest.json").write_text("{", encoding="utf-8")
+        case "malformed-docstore":
+            _ = (activated / "docstore.json").write_text("{", encoding="utf-8")
         case "missing-file":
             _ = (activated / REQUIRED_FILES[0]).unlink()
         case unreachable:

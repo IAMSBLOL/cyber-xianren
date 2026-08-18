@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from typing_extensions import override
 
+from .artifacts import ArtifactCountValidationError, read_persisted_artifact_counts
 from .manifest import GenerationManifest, ManifestParseError, validate_path_component
 
 if TYPE_CHECKING:
@@ -60,6 +61,7 @@ class LocalGenerationStore:
         """Validate, durably persist, move, and atomically select a generation."""
         staged_path = self._validated_staging_path(staged)
         self._validate_required_files(staged_path, manifest)
+        self._validate_artifact_counts(staged_path, manifest)
         indexes_root = self._managed_directory("indexes")
         target = indexes_root / manifest.generation_id
         if target.exists() or target.is_symlink():
@@ -160,7 +162,25 @@ class LocalGenerationStore:
                 manifest_path, "generation identity does not match path"
             )
         self._validate_required_files(resolved, manifest)
+        self._validate_artifact_counts(resolved, manifest)
         return resolved, manifest
+
+    @staticmethod
+    def _validate_artifact_counts(
+        generation_path: Path, manifest: GenerationManifest
+    ) -> None:
+        try:
+            counts = read_persisted_artifact_counts(generation_path)
+        except ArtifactCountValidationError as error:
+            raise InvalidGenerationError(error.safe_path, error.reason) from error
+        if counts.node_count != manifest.node_count:
+            raise InvalidGenerationError(
+                generation_path, "persisted node count mismatch"
+            )
+        if counts.triplet_count != manifest.triplet_count:
+            raise InvalidGenerationError(
+                generation_path, "persisted triplet count mismatch"
+            )
 
     def _write_current(self, generation_id: str) -> None:
         current = self.root / "CURRENT"
