@@ -94,8 +94,26 @@ class LocalGenerationStore:
         return generation
 
     def recover(self) -> Path | None:
-        """Validate the selected generation without removing staged evidence."""
         return self.current_generation()
+
+    def recover_latest_valid(self) -> Path | None:
+        try:
+            return self.current_generation()
+        except InvalidGenerationError:
+            indexes_root = self._managed_directory("indexes")
+            candidates = sorted(
+                (path for path in indexes_root.iterdir() if path.is_dir()),
+                key=lambda path: path.stat().st_mtime_ns,
+                reverse=True,
+            )
+            for candidate in candidates:
+                try:
+                    resolved, manifest = self._read_generation(candidate, candidate.name)
+                except InvalidGenerationError:
+                    continue
+                self._write_current(manifest.generation_id)
+                return resolved
+            return None
 
     def _managed_directory(self, name: str) -> Path:
         self.root.mkdir(parents=True, exist_ok=True)

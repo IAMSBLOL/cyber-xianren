@@ -42,6 +42,25 @@ uv --directory backend run python -m cyber_xianren
 
 可复制 `backend/.env.example` 为 `backend/.env`，通过 `CYBER_XIANREN_` 前缀的环境变量调整应用名称、版本、调试模式、监听地址和端口。
 
+## 知识库运行
+
+知识库使用 SQLite catalog 记录 Source、Revision、Node lineage 和当前 Index Generation；索引文件位于 `CYBER_XIANREN_KNOWLEDGE_DATA_DIR` 下。默认测试 provider 使用 `MockEmbedding` 和 `MockLLM`，不会访问网络。
+
+生产 relay 必须分别配置 embedding 与 LLM：
+
+```powershell
+$env:CYBER_XIANREN_KNOWLEDGE_EMBEDDING_MODEL = "text-embedding-model"
+$env:CYBER_XIANREN_KNOWLEDGE_EMBEDDING_API_BASE = "https://embedding-relay.example/v1"
+$env:CYBER_XIANREN_KNOWLEDGE_EMBEDDING_API_KEY = "<redacted>"
+$env:CYBER_XIANREN_KNOWLEDGE_LLM_MODEL = "chat-model"
+$env:CYBER_XIANREN_KNOWLEDGE_LLM_API_BASE = "https://llm-relay.example/v1"
+$env:CYBER_XIANREN_KNOWLEDGE_LLM_API_KEY = "<redacted>"
+```
+
+HTTP contract：`GET /api/v1/knowledge/status`、`POST /api/v1/knowledge/ingest` 和 `POST /api/v1/knowledge/query`。缺少 provider 配置时返回 `503 knowledge_provider_not_configured`；API 不返回 relay key。
+
+迁移与恢复：先运行 `uv --directory backend run alembic upgrade head`，再启动服务。`CURRENT` 指向最近一次完整 Index Generation；发现指针或 manifest 损坏时不要删除 `staging/`，先保留其内容用于诊断，再执行离线重建。
+
 ## 后端开发检查
 
 ```powershell

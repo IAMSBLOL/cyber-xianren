@@ -1,0 +1,11 @@
+{
+  "items": [
+    {
+      "name": "Cyber Xianren knowledge fixture."
+    }
+  ],
+  "nested": {
+    "enabled": true
+  },
+  "title": "fixture"
+}

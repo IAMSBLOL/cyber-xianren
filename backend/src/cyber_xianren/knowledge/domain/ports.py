@@ -13,6 +13,7 @@ from cyber_xianren.knowledge.domain.models import (
     GenerationRecord,
     IngestionRun,
     JsonValue,
+    MetadataFilter,
     NodeRecord,
     RelationRecord,
     RetrievalCandidate,
@@ -20,6 +21,7 @@ from cyber_xianren.knowledge.domain.models import (
     SourceSnapshot,
     StoredSource,
 )
+from cyber_xianren.knowledge.storage.manifest import GenerationManifest
 
 
 class VectorIndexPort(Protocol):
@@ -50,6 +52,7 @@ class PropertyGraphPort(Protocol):
         relation_constraints: tuple[str, ...],
         hops: int,
         top_k: int,
+        seed_node_ids: frozenset[str] | None = None,
     ) -> tuple[RetrievalCandidate, ...]: ...
 
     def persist(self, directory: Path) -> None: ...
@@ -89,8 +92,16 @@ class CatalogRepositoryPort(Protocol):
 
     def mark_run_failed(self, run_id: str, error: Mapping[str, JsonValue]) -> None: ...
 
+    def resolve_node_ids(self, filters: Sequence[MetadataFilter] = ()) -> frozenset[str]: ...
+
+    def get_node(self, node_id: str) -> NodeRecord | None: ...
+
+    def get_source_path(self, source_id: str) -> Path | None: ...
+
 
 class GenerationStorePort(Protocol):
     def create_staging(self, run_id: str) -> Path: ...
 
     def current_generation(self) -> Path | None: ...
+
+    def activate(self, staged: Path, manifest: GenerationManifest) -> Path: ...

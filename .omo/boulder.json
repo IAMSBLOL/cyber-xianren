@@ -1,0 +1,16 @@
+{
+  "schema_version": 2,
+  "active_work_id": "knowledge-base-backend-remaining",
+  "works": {
+    "knowledge-base-backend-remaining": {
+      "work_id": "knowledge-base-backend-remaining",
+      "active_plan": ".omo/plans/knowledge-base-backend-remaining.md",
+      "plan_name": "knowledge-base-backend-remaining",
+      "session_ids": [
+        "codex:01a0198a-2a3d-73c1-8855-7ccf4c6c49a5"
+      ],
+      "status": "completed",
+      "worktree_path": null
+    }
+  }
+}

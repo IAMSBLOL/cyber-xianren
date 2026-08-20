@@ -29,6 +29,7 @@ from cyber_xianren.knowledge.domain.models import (
     GenerationRecord,
     IngestionRun,
     JsonValue,
+    MetadataFilter,
     NodeRecord,
     RelationRecord,
     RevisionRecord,
@@ -68,6 +69,27 @@ def _validate_lineage(
             or relation.source_node_id not in node_ids
         ):
             raise CatalogProjectionLineageError(relation.relation_id, revision_id)
+
+
+def _metadata_filter_matches(
+    filter_item: MetadataFilter,
+    node: KnowledgeNodeModel,
+    revision: KnowledgeRevisionModel,
+    source: KnowledgeSourceModel,
+) -> bool:
+    reserved = {
+        "media_type": source.media_type,
+        "extension": source.extension,
+        "source_status": source.status,
+        "source_id": source.source_id,
+        "revision_id": revision.revision_id,
+    }
+    if filter_item.key in reserved:
+        return reserved[filter_item.key] == filter_item.value
+    metadata = node.metadata_json
+    if not isinstance(metadata, Mapping):
+        return False
+    return metadata.get(filter_item.key) == to_json_compatible(filter_item.value)
 
 
 class CatalogRepository:
@@ -114,6 +136,55 @@ class CatalogRepository:
                 .order_by(KnowledgeSourceModel.canonical_path)
             ).all()
             return tuple(self._stored_source(session, model) for model in models)
+
+    def resolve_node_ids(
+        self, filters: Sequence[MetadataFilter] = ()
+    ) -> frozenset[str]:
+        with self._sessions() as session:
+            rows = session.execute(
+                select(KnowledgeNodeModel, KnowledgeRevisionModel, KnowledgeSourceModel)
+                .join(
+                    KnowledgeRevisionModel,
+                    KnowledgeRevisionModel.revision_id
+                    == KnowledgeNodeModel.revision_id,
+                )
+                .join(
+                    KnowledgeSourceModel,
+                    KnowledgeSourceModel.source_id == KnowledgeRevisionModel.source_id,
+                )
+                .where(
+                    KnowledgeNodeModel.active.is_(True),
+                    KnowledgeRevisionModel.status == RevisionStatus.ACTIVE.value,
+                    KnowledgeSourceModel.status == SourceStatus.ACTIVE.value,
+                )
+            ).all()
+            allowed: set[str] = set()
+            for node, revision, source in rows:
+                if all(
+                    _metadata_filter_matches(filter_item, node, revision, source)
+                    for filter_item in filters
+                ):
+                    allowed.add(node.node_id)
+            return frozenset(allowed)
+
+    def get_node(self, node_id: str) -> NodeRecord | None:
+        with self._sessions() as session:
+            row = session.get(KnowledgeNodeModel, node_id)
+            if row is None:
+                return None
+            return NodeRecord(
+                node_id=row.node_id,
+                revision_id=row.revision_id,
+                ordinal=row.ordinal,
+                locator=row.locator_json,
+                text_hash=row.text_hash,
+                metadata=row.metadata_json,
+            )
+
+    def get_source_path(self, source_id: str) -> Path | None:
+        with self._sessions() as session:
+            source = session.get(KnowledgeSourceModel, source_id)
+            return None if source is None else Path(source.canonical_path)
 
     def register_source(self, snapshot: SourceSnapshot) -> StoredSource:
         """Persist a new source identity or raise a typed path conflict."""

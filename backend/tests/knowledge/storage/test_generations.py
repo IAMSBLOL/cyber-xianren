@@ -254,6 +254,27 @@ def test_corrupted_current_generation_is_detected_and_recovery_retains_staging(
     assert incomplete.is_dir()
 
 
+def test_recover_latest_valid_repairs_corrupt_current_without_touching_staging(
+    tmp_path: Path,
+) -> None:
+    store = LocalGenerationStore(tmp_path)
+    first = store.create_staging("run-1")
+    _write_index_files(first)
+    store.activate(first, _manifest("generation-1"))
+    second = store.create_staging("run-2")
+    _write_index_files(second)
+    store.activate(second, _manifest("generation-2", ManifestChanges(run_id="run-2")))
+    diagnostic = store.create_staging("diagnostic")
+    _write_index_files(diagnostic, REQUIRED_FILES[:-1])
+    (tmp_path / "CURRENT").write_text("missing-generation\n", encoding="utf-8")
+
+    recovered = store.recover_latest_valid()
+
+    assert recovered == tmp_path / "indexes" / "generation-2"
+    assert diagnostic.is_dir()
+    assert (tmp_path / "CURRENT").read_text(encoding="utf-8") == "generation-2\n"
+
+
 def test_retry_is_idempotent_only_for_exact_existing_manifest(tmp_path: Path) -> None:
     # Given: one activated immutable generation.
     store = LocalGenerationStore(tmp_path)
